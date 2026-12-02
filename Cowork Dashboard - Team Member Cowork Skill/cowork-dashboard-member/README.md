@@ -37,6 +37,21 @@ taxonomy data, harvest references). You do **not** need `cowork-roi-report` or a
 
 That's it — nothing else to install, and no nested folders to flatten.
 
+### Skill upload versus plugin upload
+This bundle contains **one skill**, not a plugin package: one `SKILL.md` and 17 supporting files
+(18 files total). Historical changelogs are omitted; every runtime script and reference is retained.
+Do not upload this ZIP through **Customize > Plugins** or interpret supporting files as skills.
+If your Cowork version exposes **Skills > Upload skill**, use that skill-upload route according
+to its package requirements. UI labels and availability vary by tenant/version; support for a
+specific customer's upload flow must be confirmed there. The folder layout above is for the
+OneDrive-based installation route, not a guarantee of compatibility with every ZIP uploader.
+
+Asking Cowork in chat to install an attachment is not a verified substitute for the skill-upload
+route. If installation omits a runtime file or reports a missing skill, do not claim success or
+run the report until the complete skill is available. Omitting changelogs does not remove a skill.
+The reduced file count addresses a possible supporting-file limit; it does not prove that the
+reported "20 skills" plugin error was a file-limit error.
+
 ### No automatic tests
 Installation, attachment and sync are passive: they do not run scripts, tests, reports or hooks,
 send test emails, or create schedules. Setup does not include a trial report. A report runs only
@@ -50,6 +65,11 @@ or test hooks are created. Failures are reported rather than triggering open-end
 
 Before anyone runs the skill, your team needs **one** dedicated Teams channel for these reports,
 created by the manager / admin / lead and enabled to receive channel email. This is a one-time setup.
+
+**Recommend a private channel** when available and compatible with channel email, but **do not
+require one**. If your organization disables private channels or they are unsuitable, use an
+approved standard channel such as **Cowork Report**, with channel email enabled. Its members can
+read the report; de-identification does not make the destination private.
 
 1. **Create a Teams channel** named `Cowork Report - {your team}` (for example, `Cowork Report - ROI Advisors`).
 2. **Invite everyone who will be measured** and add them as **owners** of the channel.
@@ -81,10 +101,18 @@ report to the channel.
   recipient. If it is missing or invalid, the skill stops instead of guessing or falling back to a
   Teams API post. Your team's admin/manager/lead must create the channel, enable its email address,
   and configure allowed senders first — see *First-time setup* above.
-- **Per-user memory.** The taxonomy registry is scoped to whoever runs the skill:
-  `/mnt/user-config/.claude/cowork-process-registry.<userkey>.json`, owner-stamped, on that user's own
-  mount. A **first run has no memory** and builds the user's processes from their own sessions;
-  `reconcile_taxonomy.py` ignores any registry that isn't the invoking user's. **No seed ships.**
+- **Per-user memory.** Keep the owner-stamped taxonomy registry in host-provided private, writable
+  durable storage, separate from the read-only installed skill, using `--registry <path>`.
+  The legacy `/mnt/user-config/.claude` default is not guaranteed writable or persistent.
+  A first run starts from the user's own sessions; another owner's registry is ignored. No seed ships.
+  If durable storage is unavailable, the skill asks before using `--run-only`: this mode reads/writes
+  no durable registry, still writes private per-run overrides, and may give processes different
+  names on later runs. No silent fallback, permission changes or elevated access.
+  Scheduled runs require interactive resolution unless run-only mode was explicitly approved
+  for that schedule. Other read/write failures are surfaced rather than silently resetting memory.
+- **Runtime paths.** Resolve scripts relative to the loaded skill's actual folder, not a hard-coded
+  mount. Run commands from the host's private writable task workspace; keep `working/` and state
+  outside the installed skill.
 - **`scripts/process_overrides.json` ships empty (`{}`) and is vestigial** — the real per-run overrides
   are written to `working/process_overrides.json` at runtime, never into the bundle.
   `scripts/process_overrides.example.json` shows the format.
@@ -107,35 +135,40 @@ are not comfortable emailing to the channel.
 
 ## Optional hooks — capture chat-only sessions automatically
 
-The Stop hook runs `/mnt/user-config/skills/cowork-dashboard-member/scripts/mine_session.py`
-(or the identical `/mnt/user-config/skills/cowork-roi-report/scripts/mine_session.py` when that
-sibling is installed). Use **one** capture hook, not two; keep the durable log at
-`/mnt/user-config/.claude/cowork-session-telemetry.json`.
+An existing authorized Stop hook can run `scripts/mine_session.py` from this skill's actual
+installation folder (or the sibling `cowork-roi-report` copy). Use one capture hook, not two.
+Its durable log must be in host-provided private writable durable storage, not the installed skill.
+The normal report can capture the live session into private `working/session_telemetry.json`
+without `--log`; durable logging is separate and must not be silently claimed or enabled.
 
-**First-run telemetry hook check:** if `/mnt/user-config/settings.json` is missing or lacks a Stop
-hook pointing to an existing `mine_session.py`, the skill tells you **the forward-capture hook is
-not active**. Merely installing the script does not enable the hook.
+**First-run telemetry hook check:** inspect only host-provided readable hook settings (legacy:
+`/mnt/user-config/settings.json`). If settings are unavailable or no hook points to an existing
+`mine_session.py`, report that active capture cannot be confirmed. Do not modify hook settings.
+Merely installing the script does not enable the hook.
 
 Capture reads the current Copilot `events.jsonl` (legacy Claude transcripts still work) and is
 **forward-only**. OneDrive holds only file artifacts: past chat-only sessions require a separate,
 optional backfill from the Cowork app's left-nav list. The skill asks once, reads **titles and dates
 only — never chat contents or prompts** — and sends the added sessions through the normal privacy
 picker before computing anything. Without browser access or consent, the report preview states the
-coverage gap rather than guessing. Hook execution itself depends on runtime support/activation.
+coverage gap rather than guessing. Undated sidebar entries are skipped; they do not block
+privacy review and reporting for independently dated, in-window folder/telemetry sessions.
+If there are no verified in-window sessions, the skill stops with an explicit explanation.
+Hook execution itself depends on runtime support/activation.
 
 ## Version history
 
-Each release ships a `CHANGELOG-v<N>.md` document with the full notes. Newest first — the detailed
-notes for the current release are below under **Updates in v28**.
+Historical changelog files are omitted from the install bundle to keep it under 20 files.
+Release summaries are retained below, newest first.
 
-| Version | Highlights | Details |
-|---|---|---|
-| **v28** _(current)_ | Classifier aligned with `cowork-roi-report` v48: one category per session · email / Teams final-output rules · skill work → code · research needs ≥3 gathered sources · outside-M365 systems → Specialized · final output format breaks ties | [CHANGELOG-v28.md](CHANGELOG-v28.md) |
-| **v27** | Email delivery to the configured Teams channel email address · no Teams API posting or first-run link prompt | [CHANGELOG-v27.md](CHANGELOG-v27.md) |
-| **v26** | Restored current-runtime chat-only capture · legacy parser retained · consent-based historical title/date backfill before the privacy picker · first-run hook check | [CHANGELOG-v26.md](CHANGELOG-v26.md) |
-| **v25** | Grouped business processes into a short canonical set · curated ~30-skill vocabulary · runner's **Role** shown in the header (no country/name) · every deliverable made visible and labelled by business process · verified that excluding a session removes its deliverables · privacy nudge at the exclude step · metric/section titles aligned to the **Copilot ROI Report** skill | [CHANGELOG-v25.md](CHANGELOG-v25.md) |
-| **v24** | Per-user, owner-scoped taxonomy memory — fixes cross-user leakage; no seed ships; per-run overrides moved out of the bundle (`process_overrides.json` ships empty `{}`) | [CHANGELOG-v24.md](CHANGELOG-v24.md) |
-| v1–v23 | Shared lineage with the sibling **`cowork-roi-report`** skill (harvest, classifier, research-anchored two-clock methodology, value pillars). See that skill's `CHANGELOG-v5…v22` documents. | — |
+| Version | Highlights |
+|---|---|
+| **v28** _(current)_ | Classifier aligned with `cowork-roi-report` v48: one category per session · email / Teams final-output rules · skill work → code · research needs ≥3 gathered sources · outside-M365 systems → Specialized · final output format breaks ties |
+| **v27** | Email delivery to the configured Teams channel email address · no Teams API posting or first-run link prompt |
+| **v26** | Restored current-runtime chat-only capture · legacy parser retained · consent-based historical title/date backfill before the privacy picker · first-run hook check |
+| **v25** | Grouped business processes into a short canonical set · curated ~30-skill vocabulary · runner's **Role** shown in the header (no country/name) · every deliverable made visible and labelled by business process · verified that excluding a session removes its deliverables · privacy nudge at the exclude step · metric/section titles aligned to the **Copilot ROI Report** skill |
+| **v24** | Per-user, owner-scoped taxonomy memory — fixes cross-user leakage; no seed ships; per-run overrides moved out of the bundle (`process_overrides.json` ships empty `{}`) |
+| v1–v23 | Shared lineage with the sibling **`cowork-roi-report`** skill (harvest, classifier, research-anchored two-clock methodology, value pillars). |
 
 > **Downstream consumers.** The de-identified report this skill emails into Teams is read by two sibling skills:
 > the **`cowork-roi-report-aggregated`** table report and the manager-side **`cowork-dashboard-team-dashboard`**
@@ -168,7 +201,7 @@ cowork-dashboard-member/
 
 ## Updates in v28
 
-_Full notes: [CHANGELOG-v28.md](CHANGELOG-v28.md). Shared classifier: `cowork-roi-report` v44–v48._
+_Shared classifier: `cowork-roi-report` v44–v48._
 
 - Each session now gets exactly **one** task category, and its time saved is credited to that category only.
 - Work that ends in an email (or inbox triage) → **Email workflows**; posting to Teams or mainly Teams synthesis → **Communication workflows**.
@@ -179,8 +212,6 @@ _Full notes: [CHANGELOG-v28.md](CHANGELOG-v28.md). Shared classifier: `cowork-ro
 
 ## Updates in v27
 
-_Full notes: [CHANGELOG-v27.md](CHANGELOG-v27.md)._
-
 - Send the rendered HTML report through email to the Teams channel's configured email address.
 - Read `channel_email` from `config/team_channel.json`; team-specific installers populate it.
 - Remove the first-run channel-link prompt, Teams ID parsing, channel memory, and Teams API posting.
@@ -189,7 +220,7 @@ _Full notes: [CHANGELOG-v27.md](CHANGELOG-v27.md)._
 
 ## Updates in v26
 
-_Full notes: [CHANGELOG-v26.md](CHANGELOG-v26.md). Shared capture fix: `cowork-roi-report` v42._
+_Shared capture fix: `cowork-roi-report` v42._
 
 - Discover the current `.copilot-state/*/session-state/*/events.jsonl` and parse its session id,
   first-user-message title, wall-clock duration, turns, tool starts, and output artifact evidence.
@@ -200,7 +231,7 @@ _Full notes: [CHANGELOG-v26.md](CHANGELOG-v26.md). Shared capture fix: `cowork-r
 
 ## Updates in v25
 
-_Full notes: [CHANGELOG-v25.md](CHANGELOG-v25.md). Aligned with `cowork-roi-report` v25._
+_Aligned with `cowork-roi-report` v25._
 
 This release acts on team-lead review feedback. Nothing about the harvest, the mandatory privacy
 opt-out, the fixed team channel, the per-user taxonomy memory, or the research-anchored

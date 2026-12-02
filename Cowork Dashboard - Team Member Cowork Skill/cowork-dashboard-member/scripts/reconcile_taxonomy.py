@@ -28,16 +28,17 @@ PER-USER MEMORY (privacy):
   registry whose owner does not match the invoking user (a leaked/inherited/
   unstamped file) is IGNORED — the run starts from an empty registry and mints
   processes from the user's OWN sessions. Nothing user-specific is ever written
-  into the shippable skill folder: the registry lives under the per-user
-  /mnt/user-config/.claude mount (which syncs to that user's OneDrive Cowork
-  folder) and the overrides are a per-run scratch file under working/.
+  into the shippable skill folder. Pass --registry for a host-provided private,
+  writable durable location; the legacy default is /mnt/user-config/.claude.
+  Overrides are a per-run scratch file under working/. With explicit --run-only,
+  no durable registry is read or written; names are stable only within this run.
 
 Memory-first by design: stable names come from the registry, so the model does
 not re-invent process/project names each run. Only truly novel work adds a name.
 
 Usage:
   python reconcile_taxonomy.py --in working/cowork_raw.json --owner "user@contoso.com" \
-      [--registry <path>]                 # default: derived owner-scoped path (below) \
+      [--registry <path> | --run-only]     # default: legacy owner-scoped path (below) \
       [--overrides working/process_overrides.json]
   # --owner defaults to the harvested meta.email; if neither is present the run
   # refuses to write an unscoped registry.
@@ -50,8 +51,7 @@ sys.path.insert(0, _DIR)
 # is consistent with how processes are scored everywhere else.
 from classify import tokenize, build_index, embed, cosine  # noqa: E402
 
-# Per-user registry lives under this per-user mount (syncs to the user's OneDrive
-# Cowork folder). The filename embeds a sanitized owner key — see userkey().
+# Legacy default; installed skill folders and this mount may be read-only.
 REGISTRY_DIR = "/mnt/user-config/.claude"
 # Per-run scratch — NEVER inside the shippable scripts/ folder.
 DEFAULT_OVERRIDES = "working/process_overrides.json"
@@ -103,15 +103,13 @@ def load_registry(path, owner):
     field or whose owner != the invoking user (leaked/inherited/unstamped) is
     IGNORED and treated as a first run — this is what keeps the memory per-user.
     `owner` is expected already lowercased/stripped by the caller."""
-    reg = None
-    if os.path.exists(path):
-        try:
-            with open(path) as f:
-                reg = json.load(f)
-        except Exception:
-            reg = None
-        if reg is not None and reg.get("owner") != owner:
-            reg = None  # not this user's registry — do not align to it
+    try:
+        with open(path) as f:
+            reg = json.load(f)
+    except FileNotFoundError:
+        reg = None
+    if reg is not None and reg.get("owner") != owner:
+        reg = None  # not this user's registry — do not align to it
     if reg is None:
         reg = {"version": 1, "owner": owner, "updated": "", "processes": {}, "projects": {}}
     reg["owner"] = owner
@@ -130,7 +128,9 @@ def build_proc_index(procs):
     return entries, vectors, idf
 
 
-def main(inp, registry_path, overrides_path, owner):
+def main(inp, registry_path, overrides_path, owner, run_only=False):
+    if run_only and registry_path:
+        sys.exit("reconcile_taxonomy: --run-only and --registry are mutually exclusive.")
     raw = json.load(open(inp))
     sessions = raw.get("sessions", [])
     meta = raw.get("meta", {}) or {}
@@ -142,10 +142,14 @@ def main(inp, registry_path, overrides_path, owner):
     if not owner:
         sys.exit("reconcile_taxonomy: no owner (pass --owner or set meta.email); "
                  "refusing to write an unscoped registry.")
-    if not registry_path:
-        registry_path = registry_path_for(owner)
-
-    reg = load_registry(registry_path, owner)
+    if run_only:
+        print("reconcile_taxonomy: RUN-ONLY memory selected; no durable registry will be read "
+              "or written. Process names may change on later runs.", file=sys.stderr)
+        reg = {"version": 1, "owner": owner, "updated": "", "processes": {}, "projects": {}}
+    else:
+        if not registry_path:
+            registry_path = registry_path_for(owner)
+        reg = load_registry(registry_path, owner)
     procs = reg["processes"]
     projects = reg["projects"]
     entries, vectors, idf = build_proc_index(procs)
@@ -239,9 +243,15 @@ def main(inp, registry_path, overrides_path, owner):
     # persist (registry carries the owner stamp; overrides are per-run scratch)
     reg["updated"] = generated
     reg["owner"] = owner
-    os.makedirs(os.path.dirname(os.path.abspath(registry_path)), exist_ok=True)
-    with open(registry_path, "w") as f:
-        json.dump(reg, f, indent=2)
+    if not run_only:
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(registry_path)), exist_ok=True)
+            with open(registry_path, "w") as f:
+                json.dump(reg, f, indent=2)
+        except OSError as exc:
+            sys.exit(f"reconcile_taxonomy: cannot save private registry {registry_path}: {exc}. "
+                     "Use --registry with a host-provided private writable location, or ask "
+                     "the user to approve --run-only (no durable memory). No fallback was applied.")
     ov_dir = os.path.dirname(os.path.abspath(overrides_path))
     os.makedirs(ov_dir, exist_ok=True)
     with open(overrides_path, "w") as f:
@@ -255,18 +265,25 @@ def main(inp, registry_path, overrides_path, owner):
         for sid, goal, proc in created_proc:
             print(f"    + \"{proc}\"  <-  {goal}")
     print(f"wrote {overrides_path}")
-    print(f"updated registry {registry_path} "
-          f"({len(procs)} processes, {len(projects)} projects)")
+    if run_only:
+        print(f"run-only memory ({len(procs)} processes, {len(projects)} projects); "
+              "no durable registry saved")
+    else:
+        print(f"updated registry {registry_path} "
+              f"({len(procs)} processes, {len(projects)} projects)")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--in", dest="inp", default="working/cowork_raw.json")
-    ap.add_argument("--registry", default=None,
+    memory = ap.add_mutually_exclusive_group()
+    memory.add_argument("--registry", default=None,
                     help="registry path; default = owner-scoped path under "
                          "/mnt/user-config/.claude/cowork-process-registry.<userkey>.json")
+    memory.add_argument("--run-only", action="store_true",
+                        help="Explicitly use memory for this run only; do not read or write a durable registry")
     ap.add_argument("--overrides", default=DEFAULT_OVERRIDES)
     ap.add_argument("--owner", default=None,
                     help="invoking user's email/UPN; defaults to harvested meta.email")
     a = ap.parse_args()
-    main(a.inp, a.registry, a.overrides, a.owner)
+    main(a.inp, a.registry, a.overrides, a.owner, run_only=a.run_only)

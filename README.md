@@ -55,6 +55,10 @@ A **Teams channel with email enabled** where your team's Cowork reports will be 
 start, add the people whose work you want included, and allow those members in the channel's email
 security settings. Keep the channel just for these reports.
 
+A private channel is recommended when available and compatible with channel email, but is not
+required. An approved standard channel with email enabled is supported; its members can read the
+reports, and de-identification does not make the destination private.
+
 ## Set it up — step by step
 
 You only do this **once** for your team.
@@ -106,6 +110,12 @@ they are not comfortable sharing with the channel.
 > your own Copilot — that's optional, and only needed if you want your own stats in the team totals.
 
 ## What the downloads contain
+
+The member bundle contains 18 files and the dashboard bundle 19. Historical changelog files are
+omitted; runtime scripts and references are retained. Installation, attachment and sync are passive:
+they run no tests, reports, hooks or schedules. Additional testing requires an explicit request.
+Member reports keep private working data and owner-scoped memory outside the installed skill;
+run-only memory requires explicit consent when durable private storage is unavailable.
 
 The manager skill builds **`output/team-dashboard/team-dashboard-report.html`**, a self-contained
 interactive email attachment. Confirm your address and approve the send, then download and open it

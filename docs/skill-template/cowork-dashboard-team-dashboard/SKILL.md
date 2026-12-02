@@ -476,7 +476,7 @@ aggregation breaks — **change them in both bundles together**:
   Additional recipients require explicit approval; the body and attachment are aggregate-only.
 
 ## Bundled files
-- `SKILL.md`, `README.md`, `CHANGELOG.md`
+- `SKILL.md`, `README.md` (historical changelog omitted from the install bundle to keep it under 20 files)
 - `config/team_config.json` — rate + k-threshold + cadence + 15-day lookback + email toggle; the
   channel IDs are filled in on first run (not shipped hard-coded).
 - `scripts/resolve_channel.py` — parse a pasted Teams channel/message link → `team_id` + `channel_id`; persist to config (stdlib only).

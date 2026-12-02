@@ -26,9 +26,11 @@ This skill bundles its **own** analysis pipeline (`classify.py`, `compute.py`, t
 It does **not** depend on `cowork-roi-report` or any other skill being installed. A new user just
 drops the single `cowork-dashboard-member/` folder into their Cowork skills directory
 (`Documents/Cowork/skills/`) and runs it — nothing else to install. It keeps a **per-user, durable
-taxonomy memory** at `/mnt/user-config/.claude/cowork-process-registry.<userkey>.json` — scoped to
-the invoking user (owner-stamped) and stored on their own mount (syncs to their OneDrive Cowork
-folder). **There is NO bundled seed and nothing user-specific ships in the folder:** a first run
+taxonomy memory** in host-provided private, writable durable storage, separate from the installed
+skill. The legacy default `/mnt/user-config/.claude/cowork-process-registry.<userkey>.json` is not
+guaranteed writable or persistent in every host. Memory is owner-stamped and scoped to the invoking
+user; explicit run-only memory is available with consent (see step 5).
+**There is NO bundled seed and nothing user-specific ships in the folder:** a first run
 starts with no memory and mints the user's processes from their OWN sessions.
 
 ## Execution scope - no automatic tests
@@ -61,6 +63,12 @@ starts with no memory and mints the user's processes from their OWN sessions.
 This skill sends to **one Teams channel email address that your team's admin / manager / lead
 configured** for Cowork reports (channel named e.g. `Cowork report - <team>`).
 
+Recommend a private Teams channel when available and compatible with channel email, but do not
+require one. Use the team's approved standard report channel when private channels are disabled
+or unsuitable, provided channel email is enabled.
+Do not describe a standard channel as private: its members can read the emailed report.
+Use the configured channel name when present, otherwise say "configured report channel".
+
 1. Read `config/team_channel.json` in this skill's folder.
 2. Require a non-empty, syntactically valid `channel_email`.
 3. Send the HTML report to that address with
@@ -71,8 +79,17 @@ team. **Never invent, infer, or ask the member to choose a recipient.** If `chan
 or invalid, stop and tell the user that their admin/manager/lead must reinstall a team-configured
 copy or populate the channel email in the config. Do not fall back to `PostChannelMessage`.
 
-All script paths below are under this skill's own folder:
-`/mnt/user-config/skills/cowork-dashboard-member/scripts/`.
+## Runtime paths and private storage
+- Resolve `<skill-dir>` from the location of this loaded `SKILL.md`; all scripts are under
+  `<skill-dir>/scripts/`. Do not assume a `/mnt/user-config/skills` or `.claude/skills` location.
+  Treat the installed skill, bundled configuration and reference files as read-only.
+- Use the host-provided private, writable task workspace as the working directory for `working/`.
+  Keep raw data, overrides and reports outside the installed skill. Do not write to shared/public
+  locations, change mount permissions, request elevated access or copy private state into the bundle.
+- Durable memory needs a separate host-provided private, writable location whose persistence is
+  known. Do not assume a path syncs to OneDrive just because it starts with `/mnt/user-config`.
+  If unavailable or a write fails, report the actual path/error and offer the explicit choice in
+  step 5. Never silently relocate private state or fall back to run-only memory.
 
 ## Workflow
 
@@ -81,7 +98,7 @@ All script paths below are under this skill's own folder:
 plain-language welcome — what this is, why it helps, the privacy promise, and the 1-2-3 — before doing
 anything. Name the team from `config/team_channel.json` `channel_name` when it's set. Keep it friendly
 and brief, e.g.:
-> 👋 **Welcome!** This shares your **Copilot Cowork** impact with your team's private report channel so
+> 👋 **Welcome!** This shares your **Copilot Cowork** impact with your team's configured report channel so
 > everyone's wins add up — while keeping your details private.
 > **Your privacy:** no names or prompts leave your machine, and raw file names are replaced with
 > de-identified descriptions; you review every session and can exclude any of it before anything sends.
@@ -89,7 +106,7 @@ and brief, e.g.:
 > **Here's the 1-2-3:**
 > 1. I **look at your Cowork sessions and classify them** (work, time, deliverables).
 > 2. **You review and can delete any sessions** before anything leaves your machine.
-> 3. The confirmed sessions are **emailed — de-identified — to your team's private Teams channel**, so
+> 3. The confirmed sessions are **emailed — de-identified — to your team's configured report channel**, so
 >    your manager can roll them into an aggregate report.
 
 **Later runs:** just show the short 3-line preview (the numbered 1-2-3 above) so the user knows the
@@ -113,9 +130,10 @@ today 23:59 local, `window.label` = "Last N days", `window.months` = N/30.
 name, file name, or prompt.
 
 ### 3. Harvest the user's Cowork sessions (self-contained)
-**First-run telemetry hook check:** read `/mnt/user-config/settings.json`; if it is missing or lacks a
-Stop hook pointing to an existing `mine_session.py`, tell the user **the forward-capture hook is not
-active**. Installed scripts alone do not enable capture; do not silently repair or activate hooks.
+**First-run telemetry hook check:** inspect hook settings only at the host-provided readable
+location (`/mnt/user-config/settings.json` in legacy hosts). If unavailable or no Stop hook points
+to an existing `mine_session.py`, report that forward capture cannot be confirmed active.
+Do not create/modify settings, repair or activate hooks. Installed scripts alone do not enable capture.
 
 Cowork persists each session's workspace to OneDrive under a `Cowork` store (commonly
 `Documents/Cowork/`, sometimes suffixed — for example, `Documents/Cowork 1/`). Harvest
@@ -143,7 +161,13 @@ ALL session folders in the window:
   carry NO personal or customer identifier and NO raw filename. (Keep the real `ext` — it drives
   classification.)
 - **Live-session telemetry (captures folder-less sessions).** Run
-  `python .../scripts/mine_session.py --out working/session_telemetry.json --log /mnt/user-config/.claude/cowork-session-telemetry.json`
+  `python "<skill-dir>/scripts/mine_session.py" --out working/session_telemetry.json`
+  from the private writable task workspace. This writes the current session's output only.
+  Add `--log "<host-provided private durable telemetry path>"` only when durable capture is already
+  authorized and that location is writable; do not assume the legacy mount is writable or create
+  hook settings. If a durable-log write fails, disclose it and request approval before retrying
+  without `--log`; never silently claim durable capture succeeded. Read existing authorized
+  telemetry when available without requiring its storage to be writable.
   to record the live session's `exec_min`, tool intensity, artifacts, and per-category `runs`
   (Outlook-mail → `email`, Teams → `comms`, transcript/calendar → `meeting`, code → `code`,
   research → `analysis`). **Merge into `sessions` any telemetry id NOT covered by a Cowork folder**
@@ -214,13 +238,18 @@ source is the **Cowork web app's session list**.
 5. If the browser is unavailable, access fails, the list is incomplete, or the user declines, say
    so plainly. **Report the historical chat-only coverage gap in the report preview**, without
    guessing the missing sessions, their work, or their metrics.
+   **Missing sidebar dates are a coverage gap, not a blocker for the dated inventory.** Skip
+   undated entries; do not infer dates from list order, recency labels without a definite date
+   range, or the title. Continue to step 4 with independently dated, in-window folder/telemetry
+   sessions. Never open chats to recover dates. If no verified in-window sessions remain, stop and
+   explain that there is no verified data to report rather than inventing a report.
 
 Do **not** classify/compute yet — the user prunes first.
 
 ### 4. Privacy opt-out — let the user remove any chat/task BEFORE anything is computed
 **Mandatory, every run, before classify/compute.** Nothing about an excluded session is ever
 classified, costed, named, or sent.
-1. List the inventory: `python .../scripts/prune_sessions.py --in working/cowork_raw.json --list`
+1. List the inventory: `python "<skill-dir>/scripts/prune_sessions.py" --in working/cowork_raw.json --list`
    (one numbered line per session between `<<<COWORK-SESSION-INVENTORY>>>` markers, **plus a
    ready-to-use options array between `<<<COWORK-SESSION-PICKER-JSON>>>` markers** — one object per
    session: `{index, id, label, desc}`, where `label` is the `Exclude — <name>` checkbox title and
@@ -264,7 +293,7 @@ classified, costed, named, or sent.
 3. **Scheduled run (no interactive user):** do **not** show the picker (it would hang). Compute the
    draft and **email the user to review/exclude in the task chat** (see step 9) — never send without
    the user's opt-out.
-4. Apply: `python .../scripts/prune_sessions.py --in working/cowork_raw.json --drop "<indices>"`
+4. Apply: `python "<skill-dir>/scripts/prune_sessions.py" --in working/cowork_raw.json --drop "<indices>"`
    (or `--drop-ids "<ids>"`); confirm the remaining count.
 
 ### 5. Reconcile taxonomy against your PER-USER memory (writes working/process_overrides.json)
@@ -272,26 +301,37 @@ This skill keeps a **per-user, durable taxonomy memory** so process / JTBD names
 runs instead of being re-invented each time — **Process is the aggregation anchor** (align-first,
 create-if-novel; the standalone Job layer was dropped). **The memory is specific to the invoking
 user and never shared:**
-- The registry is `/mnt/user-config/.claude/cowork-process-registry.<userkey>.json`, carrying an
-  `owner` field. `<userkey>` is derived from the user's `mail` (from step 2); the file is on the
-  user's own mount (syncs to their OneDrive Cowork folder).
+- **Choose storage before running reconciliation.** Use `--registry "<private-state-dir>/cowork-process-registry.<userkey>.json"`
+  with a host-provided private, writable durable directory, never the installed skill folder.
+  `<userkey>` is derived from the user's `mail` by the script's `userkey()` helper
+  (lowercase, replace non-alphanumeric runs with hyphens, trim hyphens); the JSON carries an `owner` field.
+  The legacy default is for compatible hosts only; do not assume it is writable or durable.
+- **If durable storage is unavailable or fails:** explain that stable naming across reports cannot
+  be saved there. Use `AskUserQuestion`: **Continue this report with run-only memory** / **Stop and
+  configure private durable storage**. On Continue, pass `--run-only` instead of `--registry`;
+  this reads/writes no durable registry and starts with empty memory, so names may differ next run.
+  Per-run overrides still go to private writable `working/`. On Stop, do not compute/send.
+  An unattended scheduled run must stop and request interactive resolution unless run-only memory
+  was explicitly approved for that schedule; never infer consent from report permission.
 - **First run = no memory.** There is NO bundled seed. `reconcile_taxonomy.py` also **ignores any
   registry whose `owner` isn't the invoking user** (a leaked/inherited/unstamped file), so a first
   run mints processes from the user's OWN sessions. Nothing user-specific ever ships in the folder.
-- **Align:** `python /mnt/user-config/.claude/skills/cowork-dashboard-member/scripts/reconcile_taxonomy.py --in working/cowork_raw.json --owner "<signed-in user's mail>" --overrides working/process_overrides.json`
+- **Align (durable mode):** `python "<skill-dir>/scripts/reconcile_taxonomy.py" --in working/cowork_raw.json --owner "<signed-in user's mail>" --registry "<private-state-dir>/cowork-process-registry.<userkey>.json" --overrides working/process_overrides.json`
+  In approved run-only mode, use the same command with `--run-only` in place of `--registry <path>`.
   For each **kept** session it (a) reuses a known **project**'s `{process, pillar, jtbd}`; else
   (b) aligns to an existing **process** by keyword similarity and registers a new project under it;
   else (c) mints a **new process** (flagged `"new"` — review/rename; on a first run every process is
-  new, which is expected). It writes `working/process_overrides.json` and **persists the owner-stamped
-  registry**. Run this **after** the privacy prune so excluded sessions never enter the registry.
+  new, which is expected). It writes `working/process_overrides.json` and, **in durable mode only**,
+  persists the owner-stamped registry. Run this **after** the privacy prune so excluded sessions never
+  enter the registry. Read/write failures must be surfaced, not silently treated as a fresh registry.
 
 `classify.py` then reads the overrides via `--overrides working/process_overrides.json`; without it,
 it falls back to the bundled generic APQC taxonomy. `references/map-my-work-playbook.md` +
 `value-pillars.md` document how to curate the registry / pillars.
 
 ### 6. Classify + compute (on the pruned set)
-- `python /mnt/user-config/.claude/skills/cowork-dashboard-member/scripts/classify.py --in working/cowork_raw.json --out working/cowork_sessions.json --overrides working/process_overrides.json`
-- `python /mnt/user-config/.claude/skills/cowork-dashboard-member/scripts/compute.py --in working/cowork_sessions.json --out working/cowork_roi_data.json`
+- `python "<skill-dir>/scripts/classify.py" --in working/cowork_raw.json --out working/cowork_sessions.json --overrides working/process_overrides.json`
+- `python "<skill-dir>/scripts/compute.py" --in working/cowork_sessions.json --out working/cowork_roi_data.json`
 - `classify.py` assigns exactly **one category per session** (time saved is credited to it alone),
   using ordered rules: email final output / inbox triage → **Email**; Teams post / mainly Teams
   synthesis → **Communication**; skill build/attach/install/review → **Write or debug code**;
@@ -302,7 +342,7 @@ it falls back to the bundled generic APQC taxonomy. `references/map-my-work-play
 
 ### 7. Format the de-identified table message
 ```
-python /mnt/user-config/.claude/skills/cowork-dashboard-member/scripts/format_member_message.py \
+python "<skill-dir>/scripts/format_member_message.py" \
   --in working/cowork_roi_data.json --out working/member_message.html
 ```
 The script prints the HTML body between `<<<COWORK-ROI-MEMBER-MESSAGE>>>` and `<<<END>>>` — use that
@@ -313,7 +353,7 @@ skill** (`cowork-roi-report/scripts/build_report.py`). The email is a sequence o
 1. **Headline** — Metric · Value (Expert-equivalent hours +range, Professional-services value, Speed multiplier, Assisted hands-on hours, sessions, run tasks, deliverables, active days, hours/active day, real cost if measured).
 2. **Where the time went — by task category** — Category · Band (low/typ/high) · Tasks · Hours · Value · % time.
 3. **Business value pillars** — Pillar · Sessions · Hours · Value · % time.
-4. **Jobs to be done** — Job to be done · Sessions · Hours · Value (de-duplicated `jtbd` from the durable registry via `reconcile_taxonomy.py`).
+4. **Jobs to be done** — Job to be done · Sessions · Hours · Value (de-duplicated `jtbd` from the selected memory mode via `reconcile_taxonomy.py`).
 5. **Work by business process** — Process · Sessions · Hours · Value · % time (Process is the taxonomy anchor).
 6. **Roles Cowork assembled for me** — Role · Hours · Value.
 7. **Skills applied** — Skill · Deliverables · Sessions · Value.
@@ -338,6 +378,12 @@ member's 15-day window aligns regardless of install date — with a **self-conta
 >  table-formatted de-identified email, then EMAIL me that it's ready and ask me to open this task's
 >  chat to exclude any sessions I don't want shared before it is emailed to my team's Cowork report
 >  channel. Do not send the report until I've reviewed."
+
+Include the resolved installed skill location, private working directory and durable registry path
+in the schedule instructions; these must be host-provided paths, not guessed mount locations.
+Include `--run-only` instead of a registry path only if the user explicitly approves run-only memory
+for future scheduled runs. If a scheduled run cannot access its configured storage, stop and request
+interactive resolution; do not silently change storage mode or permissions.
 
 **On each scheduled execution (no user present):** harvest → map-my-work → compute a draft, then
 `SendEmailWithAttachments(to=[<user's own email>], subject="Your Cowork Team Report is ready to review",
@@ -385,14 +431,14 @@ does the final opt-out + channel-email send interactively in the task chat. Conf
 - `config/team_channel.json` — per-team Teams channel email target (ships with an empty
   `channel_email`; filled per-team by the installer generator). Never commit a populated copy.
 - `scripts/prune_sessions.py` — lists the session inventory + applies the privacy opt-out.
-- `scripts/mine_session.py` — live-session telemetry hook: mines the current transcript for real `exec_min`, tool intensity, artifacts, and per-category `runs` (Outlook-mail→email, Teams→comms, transcript/calendar→meeting, code→code, research→analysis); upserts a durable log so folder-less email/Teams/meeting triage sessions are still harvested.
+- `scripts/mine_session.py` — mines the live transcript into private per-run telemetry. Durable logging via `--log` and hook activation are separate, explicitly authorized operations using host-provided storage.
 - `scripts/format_member_message.py` — renders `cowork_roi_data.json` into the de-identified HTML table email.
-- `scripts/reconcile_taxonomy.py` — aligns each kept session to the invoking user's **owner-scoped** registry (align-first, create-if-novel; ignores any file that isn't theirs); writes `working/process_overrides.json` + persists the owner-stamped registry. Takes `--owner`. Reuses `classify.py`'s matcher.
+- `scripts/reconcile_taxonomy.py` — aligns kept sessions to owner-scoped memory; writes per-run overrides. Takes `--owner` and `--registry <private durable path>` or explicitly approved `--run-only` (no durable registry read/write). Reuses `classify.py`'s matcher.
 - `scripts/classify.py` — one-category-per-session classifier (ordered rules: email → Teams → skill work → evidenced research → outside-M365 / final-output format); applies per-run overrides via `--overrides working/process_overrides.json`, then groups the process label via `process_groups.json`. Reads `apqc_taxonomy.json`, `roles_taxonomy.json`, `process_groups.json`.
 - `scripts/compute.py` — research-anchored two-clock model → `cowork_roi_data.json` (incl. `pct_time`).
 - `scripts/apqc_taxonomy.json`, `scripts/roles_taxonomy.json`, `scripts/skills_vocabulary.json` — taxonomy/vocabulary data (`skills_vocabulary.json` is the curated ~30-skill canonical set).
 - `scripts/process_groups.json` — canonical business-process **grouping** map (APQC labels + registry/override names → one short set); applied by `classify.py`. Shared with `cowork-roi-report`.
 - `scripts/process_overrides.json` (ships empty `{}`, vestigial) + `scripts/process_overrides.example.json` (format example). The real per-run overrides live at `working/process_overrides.json` — never in the bundle.
-- **No seed ships.** The per-user registry lives at `/mnt/user-config/.claude/cowork-process-registry.<userkey>.json` (owner-stamped) and is created on first run from the user's own sessions.
+- **No seed ships.** A durable registry is owner-stamped and stored only in host-provided private writable state, never in the install bundle. Approved run-only mode saves no durable registry.
 - `references/map-my-work-playbook.md`, `references/value-pillars.md` — how to curate the registry / value pillars.
 - `references/classification-methodology.md` — the ordered task-category rules `classify.py` applies (shared with `cowork-roi-report` v48).
